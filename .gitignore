@@ -6,5 +6,5 @@ __pycache__/
 *.part
 build/
 dist/
-*.spec
+/Downlink.spec
 smoke-error.log

@@ -20,9 +20,19 @@ Start-Process .\dist\Downlink.exe -ArgumentList '--smoke-test' -Wait -PassThru
 
 The test opens the UI, installs the tools and converts a silent test clip into each format. It exits with code 0 on success. On failure, check `smoke-error.log`.
 
-## Linux
+## Fedora 45 (x86_64)
 
-Install Python 3.10 or newer with Tkinter and venv, FFmpeg with ffprobe, and Node.js 22 or newer. Make sure `python3`, `ffmpeg`, `ffprobe`, and `node` are on your PATH.
+Download the [Fedora RPM](https://github.com/thegreatkashif/downlink/releases/latest/download/downlink-1.0.1-1.x86_64.rpm). Open a terminal in the download folder and install it with DNF.
+
+```sh
+sudo dnf install ./downlink-1.0.1-1.x86_64.rpm
+```
+
+Launch **Downlink** from your applications menu or run `downlink` as your regular user. The RPM is unsigned. DNF installs the desktop dependencies, including Tkinter and Node.js. You can remove the package with `sudo dnf remove downlink`.
+
+## Linux from source
+
+Install Python 3.10 or newer with Tkinter, venv and ensurepip, Node.js 22 or newer, and xdg-utils. For CPUs other than x86_64, install FFmpeg and ffprobe with the codecs listed in `fedora_tools.py`.
 
 ```sh
 git clone https://github.com/thegreatkashif/downlink.git
@@ -30,7 +40,9 @@ cd downlink
 python3 Downlink.py
 ```
 
-The first download creates a local Python environment in `.downlink-env` and installs [yt-dlp](https://github.com/yt-dlp/yt-dlp) with its default dependencies. This requires an internet connection and a writable checkout. Use **Update downloader** to refresh yt-dlp if YouTube changes.
+### First download on Linux
+
+Downlink creates a private Python environment for [yt-dlp](https://github.com/yt-dlp/yt-dlp) under `$XDG_DATA_HOME/downlink` (normally `~/.local/share/downlink`). Use **Update downloader** to refresh yt-dlp. If the system FFmpeg lacks required encoders, Downlink on x86_64 downloads [FFmpeg and ffprobe](https://github.com/FFmpeg-Builds/FFmpeg-Builds) into the same data directory and verifies the archive against the SHA-256 digest reported by GitHub. This leaves system packages unchanged. Allow about 1 GB free for setup. Removing the RPM leaves this per-user data in place.
 
 ## Save a video or audio file
 

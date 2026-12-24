@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Downlink • single-video YouTube downloader for Linux."""
+"""Downlink • single-video YouTube downloader for Linux and Windows."""
 import os, re, sys, shutil, signal, subprocess as sp, tempfile, threading, queue, json
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
@@ -15,6 +15,8 @@ AUDIO = {'MP3':'libmp3lame -q:a 2','M4A':'aac -b:a 192k','WAV':'pcm_s16le',
          'FLAC':'flac','Opus':'libopus -b:a 160k','OGG':'libvorbis -q:a 6',
          'AAC':'aac -b:a 192k','AIFF':'pcm_s16be','WMA':'wmav2 -b:a 160k -ar 44100'}
 HEIGHTS = ('Best available','2160p','1440p','1080p','720p','480p','360p','240p','144p')
+WINDOWS = os.name == 'nt'
+FLAGS = sp.CREATE_NO_WINDOW if WINDOWS else 0
 HERE = Path(__file__).resolve().parent
 ENV = HERE.parent/'work/env' if HERE.name=='outputs' and (HERE.parent/'work/env/bin/yt-dlp').exists() else HERE/'.downlink-env'
 
@@ -41,6 +43,10 @@ class Job:
     def __init__(self,report):
         self.report=report
         self.stop=threading.Event()
+        self.tools=None
+
+    def tool(self,name):
+        return self.tools/(name+'.exe') if self.tools else name
 
     def check(self):
         if self.stop.is_set(): raise Cancelled()
@@ -48,30 +54,42 @@ class Job:
     def run(self,cmd,handle=None):
         self.check()
         lines=[]
-        with tempfile.TemporaryFile() as log:
-            with sp.Popen(cmd, stdin=sp.DEVNULL, stdout=log, stderr=sp.STDOUT,
-                          start_new_session=True) as proc:
-                pos=0
-                while True:
-                    done=proc.poll() is not None
-                    if self.stop.is_set() and not done:
+        with sp.Popen(cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT,
+                      creationflags=FLAGS, start_new_session=not WINDOWS) as proc:
+            def reader():
+                for data in proc.stdout:
+                    line=data.decode('utf-8',errors='replace').rstrip()
+                    lines.append(line)
+                    del lines[:-12]
+                    if handle: handle(line)
+            thread=threading.Thread(target=reader,daemon=True)
+            thread.start()
+            while proc.poll() is None:
+                if self.stop.wait(.1):
+                    if WINDOWS:
+                        sp.run([str(Path(os.environ['SystemRoot'])/'System32/taskkill.exe'),
+                                '/PID',str(proc.pid),'/T','/F'],creationflags=FLAGS,
+                               stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+                        if proc.poll() is None: proc.kill()
+                    else:
                         try: os.killpg(proc.pid,signal.SIGKILL)
                         except ProcessLookupError: pass
-                        proc.wait()
-                    self.check()
-                    data=os.pread(log.fileno(),65536,pos)
-                    if data:
-                        pos+=len(data)
-                        for line in data.decode(errors='replace').splitlines():
-                            lines.append(line)
-                            if handle: handle(line)
-                        lines=lines[-12:]
-                    elif done: break
-                    else: self.stop.wait(.15)
-                if proc.returncode:
-                    raise RuntimeError(next((x for x in reversed(lines) if 'ERROR:' in x), '\n'.join(lines[-4:])) or 'Command failed.')
+                    proc.wait()
+                    break
+            thread.join()
+            self.check()
+            if proc.returncode:
+                raise RuntimeError(next((x for x in reversed(lines) if 'ERROR:' in x), chr(10).join(lines[-4:])) or 'Command failed.')
 
     def setup(self,update=False):
+        if WINDOWS:
+            from windows_tools import install
+            self.tools=install(self)
+            binary=self.tool('yt-dlp')
+            if update:
+                self.report('Updating yt-dlp…',None)
+                self.run([binary,'--ignore-config','-U'])
+            return binary
         for tool in ('ffmpeg','ffprobe','node'):
             if not shutil.which(tool): raise RuntimeError('Install '+tool+' first.')
         binary=ENV/'bin/yt-dlp'
@@ -84,10 +102,10 @@ class Job:
 
     def convert(self,source,target,fmt):
         self.report('Preparing '+fmt+'…',None)
-        meta=json.loads(sp.check_output(['ffprobe','-v','error','-show_streams','-show_format','-of','json',source]))
+        meta=json.loads(sp.check_output([self.tool('ffprobe'),'-v','error','-show_streams','-show_format','-of','json',source],creationflags=FLAGS))
         duration=float(meta['format'].get('duration',0))
         codecs={s['codec_type']:s.get('codec_name') for s in meta['streams']}
-        args=['ffmpeg','-nostdin','-v','error','-progress','pipe:1','-nostats','-i',source]
+        args=[self.tool('ffmpeg'),'-nostdin','-v','error','-progress','pipe:1','-nostats','-i',source]
         if fmt in AUDIO:
             args+=['-map','0:a:0','-c:a',*AUDIO[fmt].split()]
         else:
@@ -118,14 +136,18 @@ class Job:
                 if m: self.report('Downloading '+m[1],float(m[2]))
                 elif '[Merger]' in line: self.report('Combining streams…',None)
             self.run([binary,'--ignore-config','--no-playlist','--no-colors','--newline',
-                '--js-runtimes','node','--match-filter','!is_live','-f',spec,
+                '--js-runtimes',('node:'+str(self.tool('node')) if WINDOWS else 'node'),
+                *(['--ffmpeg-location',str(self.tools)] if WINDOWS else []),
+                '--encoding','utf-8','--match-filter','!is_live','-f',spec,
                 '--merge-output-format','mkv','--progress-template','download:DL:%(info.ext)s|%(progress._percent_str)s',
                 '--print-to-file','after_move:%(.{title,filepath})j',info,
                 '--no-simulate','-o',str(tmp/'source.%(ext)s'),url],status)
             if not info.exists(): raise RuntimeError('Choose a finished video. Live streams are unsupported.')
-            result=json.loads(info.read_text())
+            result=json.loads(info.read_text(encoding='utf-8'))
             title=re.sub(r'[\\/:*?"<>|\x00-\x1f]','_',result['title']).strip('. ') or 'Video'
-            title=title.encode()[:190].decode(errors='ignore')
+            limit=max(1,min(190,240-len(str(folder)))) if WINDOWS else 190
+            title=title.encode()[:limit].decode(errors='ignore').rstrip('. ') or 'Video'
+            if WINDOWS and re.match(r'(?i)^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:[.]|$)',title): title='_'+title
             ext='.'+fmt.lower()
             target=tmp/('converted'+ext)
             self.convert(result['filepath'],target,fmt)
@@ -224,7 +246,8 @@ def main():
     def open_folder():
         path=Path(folder.get())
         path.mkdir(exist_ok=True,parents=True)
-        sp.Popen(['xdg-open',str(path)])
+        if WINDOWS: os.startfile(path)
+        else: sp.Popen(['xdg-open',str(path)])
     button(foot,'Open folder',open_folder).pack(side='right')
     events=queue.Queue()
     job=None
@@ -282,7 +305,29 @@ def main():
     root.protocol('WM_DELETE_WINDOW',close)
     root.bind('<Return>',lambda e: start(False) if not job else None)
     refresh()
+    if sys.argv[1:]==['--smoke-test']:
+        root.update()
+        root.destroy()
+        job=Job(lambda *_:None)
+        job.run([job.setup(),'--ignore-config','--version'])
+        job.run([job.tool('node'),'--version'])
+        with tempfile.TemporaryDirectory(prefix='Downlink test ') as tmp:
+            source=Path(tmp)/'test.mkv'
+            job.run([job.tool('ffmpeg'),'-v','error','-f','lavfi','-i','color=size=160x120',
+                     '-f','lavfi','-i','anullsrc','-t','0.5','-c:v','mpeg4','-c:a','aac',source])
+            for name in VIDEO | AUDIO:
+                target=Path(tmp)/('sample.'+name.lower())
+                job.convert(source,target,name)
+                if not target.stat().st_size: raise RuntimeError(name)
+        return
     root.mainloop()
 
 if __name__=='__main__':
-    main()
+    if sys.argv[1:]==['--smoke-test']:
+        try: main()
+        except Exception:
+            import traceback
+            with open('smoke-error.log','w',encoding='utf-8') as log:
+                traceback.print_exc(file=log)
+            sys.exit(1)
+    else: main()

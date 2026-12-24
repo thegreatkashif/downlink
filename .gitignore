@@ -4,3 +4,7 @@ __pycache__/
 *.py[cod]
 .downlink-*/
 *.part
+build/
+dist/
+*.spec
+smoke-error.log

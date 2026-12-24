@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Downlink
+Comment=Download a YouTube video or extract audio
+Exec=downlink
+Icon=folder-download
+Terminal=false
+Categories=AudioVideo;
+Keywords=YouTube;Downloader;MP3;MP4;

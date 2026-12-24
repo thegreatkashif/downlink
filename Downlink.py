@@ -17,8 +17,8 @@ AUDIO = {'MP3':'libmp3lame -q:a 2','M4A':'aac -b:a 192k','WAV':'pcm_s16le',
 HEIGHTS = ('Best available','2160p','1440p','1080p','720p','480p','360p','240p','144p')
 WINDOWS = os.name == 'nt'
 FLAGS = sp.CREATE_NO_WINDOW if WINDOWS else 0
-HERE = Path(__file__).resolve().parent
-ENV = HERE.parent/'work/env' if HERE.name=='outputs' and (HERE.parent/'work/env/bin/yt-dlp').exists() else HERE/'.downlink-env'
+DATA = Path(os.environ.get('XDG_DATA_HOME') or Path.home()/'.local/share')/'downlink'
+ENV = DATA/'venv'
 
 def canonical(raw):
     raw=raw.strip()
@@ -46,7 +46,9 @@ class Job:
         self.tools=None
 
     def tool(self,name):
-        return self.tools/(name+'.exe') if self.tools else name
+        if WINDOWS and self.tools: return self.tools/(name+'.exe')
+        if self.tools and name in ('ffmpeg','ffprobe'): return self.tools/name
+        return name
 
     def check(self):
         if self.stop.is_set(): raise Cancelled()
@@ -90,10 +92,11 @@ class Job:
                 self.report('Updating yt-dlp…',None)
                 self.run([binary,'--ignore-config','-U'])
             return binary
-        for tool in ('ffmpeg','ffprobe','node'):
-            if not shutil.which(tool): raise RuntimeError('Install '+tool+' first.')
+        from fedora_tools import prepare
+        if not shutil.which('node'): raise RuntimeError('Install Node.js 22 or newer first.')
+        self.tools=prepare(self,DATA)
         binary=ENV/'bin/yt-dlp'
-        if update or not binary.exists():
+        if update or not binary.exists() or not (ENV/'bin/python').exists():
             self.report('Installing downloader…',None)
             if not (ENV/'bin/python').exists():
                 self.run([sys.executable,'-m','venv',ENV])
@@ -137,7 +140,7 @@ class Job:
                 elif '[Merger]' in line: self.report('Combining streams…',None)
             self.run([binary,'--ignore-config','--no-playlist','--no-colors','--newline',
                 '--js-runtimes',('node:'+str(self.tool('node')) if WINDOWS else 'node'),
-                *(['--ffmpeg-location',str(self.tools)] if WINDOWS else []),
+                *(['--ffmpeg-location',str(self.tools)] if self.tools else []),
                 '--encoding','utf-8','--match-filter','!is_live','-f',spec,
                 '--merge-output-format','mkv','--progress-template','download:DL:%(info.ext)s|%(progress._percent_str)s',
                 '--print-to-file','after_move:%(.{title,filepath})j',info,

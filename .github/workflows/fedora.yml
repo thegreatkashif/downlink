@@ -1,0 +1,32 @@
+name: Fedora RPM
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: fedora:45
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install build and test dependencies
+        run: dnf install -y rpm-build desktop-file-utils xorg-x11-server-Xvfb xorg-x11-xauth
+      - name: Build RPM
+        run: |
+          desktop-file-validate packaging/downlink.desktop
+          cp packaging/downlink.desktop .
+          rpmbuild -bb --define "_sourcedir $PWD" --define "_rpmdir $PWD/rpms" packaging/downlink.spec
+      - name: Install RPM and test the desktop app
+        run: |
+          dnf install -y ./rpms/x86_64/*.rpm
+          xvfb-run -a downlink --smoke-test || { cat smoke-error.log; exit 1; }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Downlink-Fedora
+          path: rpms/x86_64/*.rpm
+          if-no-files-found: error

@@ -167,6 +167,16 @@ class Job:
                 return dest
             raise RuntimeError('Too many files with this name.')
 
+def open_destination_folder(path):
+    try:
+        path.mkdir(exist_ok=True, parents=True)
+        if WINDOWS:
+            os.startfile(path)
+        else:
+            sp.Popen(['xdg-open', str(path)])
+    except OSError as error:
+        messagebox.showerror('Downlink', f'Could not open the save folder:\n{error}')
+
 def main():
     root=tk.Tk()
     root.title('Downlink  •  YouTube downloader')
@@ -247,10 +257,7 @@ def main():
     foot=row(14)
     label(foot,'Only save content you have permission to download.',9,muted,False).pack(side='left')
     def open_folder():
-        path=Path(folder.get())
-        path.mkdir(exist_ok=True,parents=True)
-        if WINDOWS: os.startfile(path)
-        else: sp.Popen(['xdg-open',str(path)])
+        open_destination_folder(Path(folder.get()))
     button(foot,'Open folder',open_folder).pack(side='right')
     events=queue.Queue()
     job=None

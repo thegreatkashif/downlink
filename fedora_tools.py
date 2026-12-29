@@ -4,11 +4,23 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import urllib.request
+
+
+_MASTER_ASSET = re.compile(r'ffmpeg-(?:master-latest|N-[0-9]+-g[0-9a-f]+)-linux64-gpl\.tar\.xz\Z')
+
+
+def select_ffmpeg_asset(release):
+    """Select exactly one Linux x86_64 static GPL master build."""
+    matches = [asset for asset in release['assets'] if _MASTER_ASSET.fullmatch(asset['name'])]
+    if len(matches) != 1:
+        raise RuntimeError('Could not identify a unique Linux x86_64 static FFmpeg build.')
+    return matches[0]
 
 
 def prepare(job, home):
@@ -27,7 +39,7 @@ def prepare(job, home):
     endpoint = 'https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/latest'
     with urllib.request.urlopen(endpoint, timeout=45) as response:
         release = json.load(response)
-    asset, = [a for a in release['assets'] if a['name'] == 'ffmpeg-master-latest-linux64-gpl.tar.xz']
+    asset = select_ffmpeg_asset(release)
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         package = Path(tmp) / 'tools.tar.xz'
         digest = hashlib.sha256()

@@ -25,7 +25,12 @@ def select_ffmpeg_asset(release):
 
 def prepare(job, home):
     if shutil.which('ffmpeg') and shutil.which('ffprobe'):
-        encoders = subprocess.check_output(['ffmpeg', '-hide_banner', '-encoders'], text=True)
+        try:
+            listing = subprocess.check_output(['ffmpeg', '-hide_banner', '-encoders'], text=True)
+        except (OSError, subprocess.CalledProcessError):
+            listing = ''
+        # Match encoder names, not description text or similarly named codecs.
+        encoders = set(re.findall(r'^\s*[VAS][A-Z.]{5}\s+(\S+)', listing, re.MULTILINE))
         if all(codec in encoders for codec in ('libx264', 'libmp3lame', 'libvpx-vp9', 'libtheora', 'libopus', 'libvorbis', 'wmav2', 'wmv2', 'mpeg4', 'aac')):
             return None
     if platform.machine() != 'x86_64':

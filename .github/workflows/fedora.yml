@@ -21,9 +21,37 @@ jobs:
           desktop-file-validate packaging/downlink.desktop
           cp packaging/downlink.desktop .
           rpmbuild -bb --define "_sourcedir $PWD" --define "_rpmdir $PWD/rpms" packaging/downlink.spec
-      - name: Install RPM and test the desktop app
+      - name: Install RPM
+        run: dnf install -y ./rpms/x86_64/*.rpm
+      - name: Provision smoke-test dependencies
         run: |
-          dnf install -y ./rpms/x86_64/*.rpm
+          # Fedora's restricted FFmpeg may lack codecs required by Downlink.
+          # Install the full build only in this disposable CI container.
+          dnf install -y "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm"
+          dnf install -y ffmpeg python3-pip --allowerasing
+          python3 -m pip download --only-binary=:all: --dest "$PWD/smoke-wheels" 'yt-dlp[default]'
+      - name: Test installed desktop app offline
+        run: |
+          export XDG_DATA_HOME="$(mktemp -d)"
+          trap 'rm -rf "$XDG_DATA_HOME"' EXIT
+          export PIP_NO_INDEX=1 PIP_FIND_LINKS="$PWD/smoke-wheels"
+          export PIP_DISABLE_PIP_VERSION_CHECK=1
+          # Verify the installed codec set without falling back to an external release.
+          # The app then exercises its normal setup using this system FFmpeg.
+          python3 - <<'CHECK'
+          import os
+          import sys
+          from pathlib import Path
+          from unittest.mock import Mock, patch
+
+          sys.path.insert(0, '/usr/share/downlink')
+          from fedora_tools import prepare
+
+          with patch('fedora_tools.urllib.request.urlopen', side_effect=RuntimeError(
+              'CI requires a complete system FFmpeg; check the installed codecs.'
+          )):
+              assert prepare(Mock(), Path(os.environ['XDG_DATA_HOME']) / 'downlink') is None
+          CHECK
           xvfb-run -a downlink --smoke-test || { cat smoke-error.log; exit 1; }
       - uses: actions/upload-artifact@v4
         with:

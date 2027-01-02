@@ -40,6 +40,8 @@ cd downlink
 python3 Downlink.py
 ```
 
+The Fedora RPM CI installs the package before provisioning extra test-only dependencies. It uses the full RPM Fusion FFmpeg and a local wheelhouse for yt-dlp, so the desktop smoke test does not depend on live GitHub release discovery or PyPI downloads. The test starts with an empty Downlink data directory, runs the normal setup, opens the GUI and converts a generated silent test clip into all supported formats. Private FFmpeg archive handling is covered separately by offline unit tests.
+
 ### First download on Linux
 
 Downlink creates a private Python environment for [yt-dlp](https://github.com/yt-dlp/yt-dlp) under `$XDG_DATA_HOME/downlink` (normally `~/.local/share/downlink`). Use **Update downloader** to refresh yt-dlp. If the system FFmpeg lacks required encoders, Downlink on x86_64 downloads [FFmpeg and ffprobe](https://github.com/FFmpeg-Builds/FFmpeg-Builds) into the same data directory and verifies the archive against the SHA-256 digest reported by GitHub. This leaves system packages unchanged. Allow about 1 GB free for setup. Removing the RPM leaves this per-user data in place.
